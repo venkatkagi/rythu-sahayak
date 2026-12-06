@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Navbar } from "@/components/Navbar";
 import { SchemeCatalogueClient } from "@/components/SchemeCatalogueClient";
-import { getAllSchemes, getSchemeCategories } from "@/lib/schemes";
 
 export const metadata: Metadata = {
   title: "Scheme Catalogue | Rythu Sahayak",
@@ -15,8 +14,6 @@ interface SchemesPageProps {
 
 export default async function SchemesPage({ searchParams }: SchemesPageProps) {
   const params = await searchParams;
-  const schemes = getAllSchemes();
-  const categories = getSchemeCategories();
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAF8F3] text-[#14221B]">
@@ -37,11 +34,7 @@ export default async function SchemesPage({ searchParams }: SchemesPageProps) {
           </div>
 
           <div className="mt-10">
-            <SchemeCatalogueClient
-              schemes={schemes}
-              categories={categories}
-              initialSelectedSchemeId={params.scheme}
-            />
+            <SchemeCatalogueClient initialSelectedSchemeId={params.scheme} />
           </div>
         </div>
       </main>

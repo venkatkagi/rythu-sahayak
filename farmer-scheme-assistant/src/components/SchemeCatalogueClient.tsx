@@ -1,14 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { filterSchemes } from "@/lib/schemes";
+import { useCallback, useEffect, useState } from "react";
 import type { GovernmentLevel, Scheme } from "@/types/rythu";
 import { ArrowRightIcon } from "./Icons";
 
 interface SchemeCatalogueClientProps {
-  schemes: Scheme[];
-  categories: string[];
   initialSelectedSchemeId?: string;
 }
 
@@ -19,8 +16,6 @@ const GOVERNMENT_LEVELS: Array<GovernmentLevel | "All"> = [
 ];
 
 export function SchemeCatalogueClient({
-  schemes,
-  categories,
   initialSelectedSchemeId,
 }: SchemeCatalogueClientProps) {
   const [query, setQuery] = useState("");
@@ -28,13 +23,98 @@ export function SchemeCatalogueClient({
     GovernmentLevel | "All"
   >("All");
   const [category, setCategory] = useState<string>("All");
+
+  const [schemes, setSchemes] = useState<Scheme[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(
-    initialSelectedSchemeId ?? schemes[0]?.id ?? null
+    initialSelectedSchemeId ?? null
   );
 
-  const filteredSchemes = useMemo(() => {
-    return filterSchemes({ query, governmentLevel, category });
-  }, [query, governmentLevel, category]);
+  const fetchSchemes = useCallback(
+    async (signal?: AbortSignal) => {
+      setIsLoading(true);
+      setErrorMessage(null);
+
+      try {
+        const params = new URLSearchParams();
+        if (query.trim()) {
+          params.set("q", query.trim());
+        }
+        if (governmentLevel !== "All") {
+          params.set("governmentLevel", governmentLevel);
+        }
+        if (category !== "All") {
+          params.set("category", category);
+        }
+        params.set("limit", "50");
+
+        const response = await fetch(`/api/schemes?${params.toString()}`, {
+          signal,
+        });
+
+        const payload = (await response.json().catch(() => null)) as {
+          success?: boolean;
+          message?: string;
+          schemes?: Scheme[];
+          categories?: string[];
+          pagination?: { total: number };
+        } | null;
+
+        if (!response.ok || !payload?.success || !payload.schemes) {
+          setErrorMessage(
+            payload?.message ?? "Unable to load schemes from the database."
+          );
+          return;
+        }
+
+        setSchemes(payload.schemes);
+        setCategories(payload.categories ?? []);
+        setTotalCount(payload.pagination?.total ?? payload.schemes.length);
+        setExpandedId((prev) => {
+          if (
+            prev &&
+            payload.schemes?.some((scheme) => scheme.id === prev)
+          ) {
+            return prev;
+          }
+          if (
+            initialSelectedSchemeId &&
+            payload.schemes?.some((s) => s.id === initialSelectedSchemeId)
+          ) {
+            return initialSelectedSchemeId;
+          }
+          return payload.schemes?.[0]?.id ?? null;
+        });
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") {
+          return;
+        }
+        setErrorMessage(
+          "Could not connect to the local schemes service. Please try again."
+        );
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [query, governmentLevel, category, initialSelectedSchemeId]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void fetchSchemes(controller.signal);
+    }, 150);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fetchSchemes]);
 
   return (
     <div className="space-y-8">
@@ -106,11 +186,18 @@ export function SchemeCatalogueClient({
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#14452F]/10 pt-3 text-xs text-[#4A5D52]">
           <span>
-            Showing{" "}
-            <strong className="font-semibold text-[#14221B]">
-              {filteredSchemes.length}
-            </strong>{" "}
-            of {schemes.length} schemes
+            {isLoading ? (
+              "Loading schemes..."
+            ) : (
+              <>
+                Showing{" "}
+                <strong className="font-semibold text-[#14221B]">
+                  {schemes.length}
+                </strong>{" "}
+                {totalCount > schemes.length ? `of ${totalCount} ` : ""}
+                schemes
+              </>
+            )}
           </span>
           {(query || governmentLevel !== "All" || category !== "All") && (
             <button
@@ -128,8 +215,42 @@ export function SchemeCatalogueClient({
         </div>
       </div>
 
-      {/* Scheme List */}
-      {filteredSchemes.length === 0 ? (
+      {/* Loading / Error / Empty / Scheme List */}
+      {isLoading ? (
+        <div className="space-y-4" aria-busy="true" aria-live="polite">
+          {[1, 2, 3].map((item) => (
+            <div
+              key={item}
+              className="animate-pulse rounded-2xl border border-[#14452F]/10 bg-white p-6 sm:p-7"
+            >
+              <div className="flex gap-2">
+                <div className="h-5 w-24 rounded-full bg-[#E6EFE9]" />
+                <div className="h-5 w-28 rounded-full bg-[#F4F0E6]" />
+              </div>
+              <div className="mt-4 h-7 w-2/3 rounded-lg bg-[#E6EFE9]/70" />
+              <div className="mt-3 h-4 w-full rounded bg-[#F4F0E6]" />
+              <div className="mt-2 h-4 w-4/5 rounded bg-[#F4F0E6]" />
+            </div>
+          ))}
+        </div>
+      ) : errorMessage ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center"
+        >
+          <p className="font-display text-lg font-semibold text-red-900">
+            Could not load schemes
+          </p>
+          <p className="mt-2 text-sm text-red-700">{errorMessage}</p>
+          <button
+            type="button"
+            onClick={() => void fetchSchemes()}
+            className="mt-5 inline-flex items-center justify-center rounded-xl bg-[#14452F] px-5 py-2.5 text-sm font-semibold text-[#FAF8F3] transition-colors hover:bg-[#0F3624]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : schemes.length === 0 ? (
         <div className="rounded-2xl border border-[#14452F]/12 bg-white p-10 text-center">
           <p className="font-display text-lg font-semibold text-[#14221B]">
             No matching schemes found
@@ -141,7 +262,7 @@ export function SchemeCatalogueClient({
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredSchemes.map((scheme) => {
+          {schemes.map((scheme) => {
             const isExpanded = expandedId === scheme.id;
 
             return (
@@ -160,9 +281,11 @@ export function SchemeCatalogueClient({
                         <span className="rounded-full bg-[#E6EFE9] px-3 py-0.5 text-xs font-semibold text-[#14452F]">
                           {scheme.category}
                         </span>
-                        <span className="text-xs text-[#5F7066]">
-                          Verified: {scheme.lastVerifiedDate}
-                        </span>
+                        {scheme.lastVerifiedDate && (
+                          <span className="text-xs text-[#5F7066]">
+                            Verified: {scheme.lastVerifiedDate}
+                          </span>
+                        )}
                       </div>
 
                       <h2 className="font-display text-xl font-bold text-[#14221B] sm:text-2xl">
@@ -238,14 +361,16 @@ export function SchemeCatalogueClient({
                               {scheme.id}
                             </code>
                           </span>
-                          <a
-                            href={scheme.officialSourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-semibold text-[#14452F] underline-offset-2 hover:underline"
-                          >
-                            Official Source Website
-                          </a>
+                          {scheme.officialSourceUrl && (
+                            <a
+                              href={scheme.officialSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-[#14452F] underline-offset-2 hover:underline"
+                            >
+                              Official Source Website
+                            </a>
+                          )}
                         </div>
 
                         <Link

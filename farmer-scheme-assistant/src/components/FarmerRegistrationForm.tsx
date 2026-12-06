@@ -25,13 +25,18 @@ export function FarmerRegistrationForm() {
   const [formData, setFormData] = useState<FarmerProfile>(INITIAL_FORM_STATE);
   const [submittedProfile, setSubmittedProfile] =
     useState<FarmerProfile | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
 
     const trimmedName = formData.fullName.trim();
     const cleanedPhone = formData.mobileNumber.replace(/\D/g, "");
+    const rawLandArea = formData.approximateLandArea.trim();
 
     if (!trimmedName) {
       setErrorMessage("Please enter your full name.");
@@ -48,21 +53,79 @@ export function FarmerRegistrationForm() {
       return;
     }
 
-    if (!formData.cropsGrown.trim()) {
-      setErrorMessage("Please enter the crops you grow.");
-      return;
+    let parsedLandArea: number | null = null;
+    if (rawLandArea.length > 0) {
+      const numericPart = rawLandArea.replace(/[^0-9.]/g, "");
+      const value = Number(numericPart);
+      if (!numericPart || Number.isNaN(value) || value < 0 || value > 10000) {
+        setErrorMessage(
+          "Please enter a valid approximate land area in acres (e.g., 2.5)."
+        );
+        return;
+      }
+      parsedLandArea = value;
     }
 
     setErrorMessage(null);
-    setSubmittedProfile({
-      ...formData,
-      fullName: trimmedName,
-      mobileNumber: cleanedPhone,
-      village: formData.village.trim(),
-      district: formData.district.trim(),
-      approximateLandArea: formData.approximateLandArea.trim() || "Not specified",
-      cropsGrown: formData.cropsGrown.trim(),
-    });
+    setIsSubmitting(true);
+
+    try {
+      const response = await fetch("/api/farmers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: trimmedName,
+          mobile_number: cleanedPhone,
+          village: formData.village.trim(),
+          district: formData.district.trim(),
+          landholding_type: formData.landholdingType,
+          land_area: parsedLandArea,
+          crops: formData.cropsGrown.trim(),
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        message?: string;
+        farmer?: {
+          id: string;
+          full_name: string;
+          village: string;
+          district: string;
+          landholding_type: LandholdingType;
+          land_area: number | null;
+          crops: string[];
+        };
+      } | null;
+
+      if (!response.ok || !payload?.success || !payload.farmer) {
+        setErrorMessage(
+          payload?.message ??
+            "Registration could not be completed. Please check your details and try again."
+        );
+        return;
+      }
+
+      const saved = payload.farmer;
+      setSubmittedProfile({
+        fullName: saved.full_name,
+        mobileNumber: cleanedPhone,
+        village: saved.village,
+        district: saved.district,
+        landholdingType: saved.landholding_type,
+        approximateLandArea:
+          saved.land_area !== null ? `${saved.land_area} acres` : "Not specified",
+        cropsGrown:
+          saved.crops.length > 0 ? saved.crops.join(", ") : "Not specified",
+      });
+      setFormData(INITIAL_FORM_STATE);
+    } catch {
+      setErrorMessage(
+        "Unable to reach the server. Please verify the local server is running and try again."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function handleReset() {
@@ -80,15 +143,14 @@ export function FarmerRegistrationForm() {
           </div>
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
-              Prototype Registration Saved
+              Registration Confirmed
             </span>
             <h2 className="mt-1 font-display text-2xl font-bold text-[#14221B]">
               Thank you, {submittedProfile.fullName}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[#4A5D52]">
-              Your details have been recorded locally for this prototype. In the
-              full platform, scheme updates and reminders will be sent via voice
-              calls and SMS to{" "}
+              Your details have been saved. Relevant scheme updates and
+              reminders will be sent via voice calls and SMS to{" "}
               <strong className="font-semibold text-[#14221B]">
                 {submittedProfile.mobileNumber}
               </strong>
@@ -314,7 +376,6 @@ export function FarmerRegistrationForm() {
             id="cropsGrown"
             name="cropsGrown"
             type="text"
-            required
             value={formData.cropsGrown}
             onChange={(e) =>
               setFormData((prev) => ({ ...prev, cropsGrown: e.target.value }))
@@ -328,10 +389,11 @@ export function FarmerRegistrationForm() {
       <div className="mt-7 flex justify-end border-t border-[#14452F]/10 pt-6">
         <button
           type="submit"
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#14452F] px-6 py-3 text-sm font-semibold text-[#FAF8F3] shadow-sm transition-all duration-200 hover:bg-[#0F3624] active:scale-[0.98]"
+          disabled={isSubmitting}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#14452F] px-6 py-3 text-sm font-semibold text-[#FAF8F3] shadow-sm transition-all duration-200 hover:bg-[#0F3624] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-65"
         >
-          Complete Registration
-          <ArrowRightIcon className="h-4 w-4" />
+          {isSubmitting ? "Registering..." : "Complete Registration"}
+          {!isSubmitting && <ArrowRightIcon className="h-4 w-4" />}
         </button>
       </div>
     </form>

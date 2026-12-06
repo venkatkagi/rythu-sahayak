@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getFeaturedSchemes } from "@/lib/schemes";
+import { getVerifiedFeaturedSchemes } from "@/lib/schemes-db";
 import type { Scheme } from "@/types/rythu";
 import {
   ArrowRightIcon,
@@ -19,8 +20,15 @@ function SchemeCategoryIcon({ category }: { category: Scheme["category"] }) {
   }
 }
 
-export function FeaturedSchemesSection() {
-  const featuredSchemes = getFeaturedSchemes();
+export async function FeaturedSchemesSection() {
+  let featuredSchemes: Scheme[];
+  try {
+    const dbFeatured = await getVerifiedFeaturedSchemes();
+    featuredSchemes =
+      dbFeatured.length > 0 ? dbFeatured : getFeaturedSchemes();
+  } catch {
+    featuredSchemes = getFeaturedSchemes();
+  }
 
   return (
     <section id="featured-schemes" className="py-16 sm:py-24">
