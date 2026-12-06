@@ -12,7 +12,72 @@ import type {
 import { CandidateDetailPanel } from "./CandidateDetailPanel";
 import { ConfirmActionModal } from "./ConfirmActionModal";
 
-type ActiveTab = "pending" | "rejected" | "activity" | "notifications";
+type ActiveTab =
+  | "pending"
+  | "rejected"
+  | "activity"
+  | "notifications"
+  | "demo"
+  | "demo-discoveries"
+  | "demo-sms";
+
+interface DemoDiscoveryItem {
+  id: string;
+  runId: string;
+  schemeName: string;
+  description: string | null;
+  category: string | null;
+  governmentLevel: string | null;
+  sourceUrl: string;
+  sourceType: string;
+  confidence: number | null;
+  discoveredAt: string | null;
+  benefits: string | null;
+  eligibilityCriteria: string[];
+  applicationProcess: string[];
+  requiredDocuments: string[];
+  applicationDeadline: string | null;
+}
+
+interface DemoSmsItem {
+  id: string;
+  runId: string;
+  discoveryId: string | null;
+  farmerId: string | null;
+  farmerName: string;
+  mobileNumber: string;
+  schemeName: string;
+  messageContent: string;
+  notificationStatus: string;
+  createdAt: string | null;
+  registeredFarmer: {
+    village: string | null;
+    district: string | null;
+    landholdingType: string | null;
+    landArea: number | null;
+    crops: string[];
+  } | null;
+}
+
+interface DemoDashboardStats {
+  totalDiscoveredSchemes: number;
+  latestRunSchemes: number;
+  officialSources: number;
+  thirdPartySources: number;
+  potentialMatches: number;
+  demoSmsGenerated: number;
+}
+
+interface DemoRunItem {
+  id: string;
+  startedAt: string;
+  completedAt: string | null;
+  sourcesProcessed: number;
+  schemesDiscovered: number;
+  matchesCreated: number;
+  notificationsCreated: number;
+  status: string;
+}
 
 interface NotificationStats {
   totalNotifications: number;
@@ -52,6 +117,31 @@ export function AdminDashboardClient() {
   const [notifications, setNotifications] = useState<AdminNotificationItem[]>(
     []
   );
+  const [demoModeEnabled, setDemoModeEnabled] = useState(false);
+  const [demoStats, setDemoStats] = useState<DemoDashboardStats>({
+    totalDiscoveredSchemes: 0,
+    latestRunSchemes: 0,
+    officialSources: 0,
+    thirdPartySources: 0,
+    potentialMatches: 0,
+    demoSmsGenerated: 0,
+  });
+  const [demoRuns, setDemoRuns] = useState<DemoRunItem[]>([]);
+  const [demoDiscoveries, setDemoDiscoveries] = useState<DemoDiscoveryItem[]>(
+    []
+  );
+  const [demoDiscoveryRunIds, setDemoDiscoveryRunIds] = useState<string[]>([]);
+  const [latestDiscoveryRunCount, setLatestDiscoveryRunCount] = useState(0);
+  const [selectedDiscoveryRun, setSelectedDiscoveryRun] = useState("All");
+  const [expandedDiscoveryId, setExpandedDiscoveryId] = useState<string | null>(
+    null
+  );
+
+  const [demoSmsList, setDemoSmsList] = useState<DemoSmsItem[]>([]);
+  const [demoSmsRunIds, setDemoSmsRunIds] = useState<string[]>([]);
+  const [uniqueFarmersNotified, setUniqueFarmersNotified] = useState(0);
+  const [selectedSmsRun, setSelectedSmsRun] = useState("All");
+  const [expandedSmsId, setExpandedSmsId] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<AdminCandidate[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -74,10 +164,20 @@ export function AdminDashboardClient() {
 
     try {
       const statusParam = tab === "rejected" ? "rejected" : "pending";
-      const [statsRes, candidatesRes, notificationsRes] = await Promise.all([
+      const [
+        statsRes,
+        candidatesRes,
+        notificationsRes,
+        demoRes,
+        demoDiscRes,
+        demoSmsRes,
+      ] = await Promise.all([
         fetch("/api/admin/stats"),
         fetch(`/api/admin/candidates?status=${statusParam}`),
         fetch("/api/admin/notifications"),
+        fetch("/api/demo/dashboard"),
+        fetch("/api/admin/demo-discoveries"),
+        fetch("/api/admin/demo-notifications"),
       ]);
 
       if (
@@ -133,6 +233,45 @@ export function AdminDashboardClient() {
           }
         );
         setNotifications(notificationsJson.notifications ?? []);
+      }
+
+      const demoJson = (await demoRes.json().catch(() => null)) as {
+        success?: boolean;
+        demoMode?: boolean;
+        stats?: DemoDashboardStats;
+        recentRuns?: DemoRunItem[];
+      } | null;
+
+      if (demoRes.ok && demoJson?.success) {
+        setDemoModeEnabled(Boolean(demoJson.demoMode));
+        if (demoJson.stats) setDemoStats(demoJson.stats);
+        setDemoRuns(demoJson.recentRuns ?? []);
+      }
+
+      const demoDiscJson = (await demoDiscRes.json().catch(() => null)) as {
+        success?: boolean;
+        latestRunCount?: number;
+        runIds?: string[];
+        discoveries?: DemoDiscoveryItem[];
+      } | null;
+
+      if (demoDiscRes.ok && demoDiscJson?.success) {
+        setDemoDiscoveries(demoDiscJson.discoveries ?? []);
+        setDemoDiscoveryRunIds(demoDiscJson.runIds ?? []);
+        setLatestDiscoveryRunCount(demoDiscJson.latestRunCount ?? 0);
+      }
+
+      const demoSmsJson = (await demoSmsRes.json().catch(() => null)) as {
+        success?: boolean;
+        uniqueFarmersNotified?: number;
+        runIds?: string[];
+        notifications?: DemoSmsItem[];
+      } | null;
+
+      if (demoSmsRes.ok && demoSmsJson?.success) {
+        setDemoSmsList(demoSmsJson.notifications ?? []);
+        setDemoSmsRunIds(demoSmsJson.runIds ?? []);
+        setUniqueFarmersNotified(demoSmsJson.uniqueFarmersNotified ?? 0);
       }
 
       setStats(
@@ -245,9 +384,24 @@ export function AdminDashboardClient() {
       count: stats.rejectedCandidates,
     },
     {
+      id: "demo-discoveries",
+      label: "Demo Discoveries",
+      count: demoDiscoveries.length,
+    },
+    {
+      id: "demo-sms",
+      label: "Demo SMS",
+      count: demoSmsList.length,
+    },
+    {
       id: "notifications",
       label: "Demo SMS Notifications",
       count: notificationStats.totalNotifications,
+    },
+    {
+      id: "demo",
+      label: "College Demo Runs",
+      count: demoStats.totalDiscoveredSchemes,
     },
     { id: "activity", label: "Recent Discovery Activity" },
   ];
@@ -340,9 +494,15 @@ export function AdminDashboardClient() {
 
           <div className="mt-6 border-t border-[#14452F]/10 pt-5">
             <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
-              Public Platform
+              Management
             </p>
             <div className="mt-2 space-y-1">
+              <Link
+                href="/admin/farmers"
+                className="block rounded-xl px-3.5 py-2 text-sm font-semibold text-[#14452F] hover:bg-[#E6EFE9]/70"
+              >
+                Farmers
+              </Link>
               <Link
                 href="/"
                 className="block rounded-xl px-3.5 py-2 text-sm font-medium text-[#35493E] hover:bg-[#FAF8F3] hover:text-[#14452F]"
@@ -444,7 +604,484 @@ export function AdminDashboardClient() {
           )}
 
           {/* Main Tab Views */}
-          {activeTab === "notifications" ? (
+          {activeTab === "demo-discoveries" ? (
+            <section className="space-y-6">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Total Demo Discoveries
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14452F]">
+                    {demoDiscoveries.length}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Latest Run Discoveries
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14221B]">
+                    {latestDiscoveryRunCount}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Generated Messages
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14452F]">
+                    {demoSmsList.length}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Farmers Notified
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14221B]">
+                    {uniqueFarmersNotified}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#14221B]">
+                    n8n Demo Discoveries
+                  </h2>
+                  <p className="text-xs text-[#4A5D52]">
+                    Records from <code className="text-xs">demo_discoveries</code>{" "}
+                    (kept separate from verified schemes).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="demo-discovery-run-filter"
+                    className="text-xs font-semibold text-[#3B5246]"
+                  >
+                    Filter by Run ID:
+                  </label>
+                  <select
+                    id="demo-discovery-run-filter"
+                    value={selectedDiscoveryRun}
+                    onChange={(e) => setSelectedDiscoveryRun(e.target.value)}
+                    className="rounded-xl border border-[#14452F]/20 bg-[#FAF8F3] px-3 py-1.5 text-xs font-medium text-[#14221B]"
+                  >
+                    <option value="All">All Runs ({demoDiscoveries.length})</option>
+                    {demoDiscoveryRunIds.map((rid, idx) => (
+                      <option key={rid} value={rid}>
+                        {idx === 0 ? `Latest (${rid.slice(0, 8)}...)` : `${rid.slice(0, 12)}...`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {demoDiscoveries.length === 0 ? (
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-10 text-center text-sm text-[#5F7066]">
+                  No records found in <code>demo_discoveries</code> yet.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {demoDiscoveries
+                    .filter(
+                      (d) =>
+                        selectedDiscoveryRun === "All" ||
+                        d.runId === selectedDiscoveryRun
+                    )
+                    .map((item) => {
+                      const isExpanded = expandedDiscoveryId === item.id;
+                      return (
+                        <article
+                          key={item.id}
+                          className="rounded-2xl border border-amber-200 bg-white p-6 shadow-xs"
+                        >
+                          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                                  DEMO - UNVERIFIED
+                                </span>
+                                <span className="rounded-full bg-[#E6EFE9] px-2.5 py-0.5 text-[11px] font-semibold text-[#14452F]">
+                                  {item.governmentLevel ?? "Unspecified"}
+                                </span>
+                                <span className="rounded-full bg-[#F4F0E6] px-2.5 py-0.5 text-[11px] font-semibold text-[#35493E]">
+                                  {item.category ?? "General"}
+                                </span>
+                                <span className="text-xs text-[#5F7066]">
+                                  Source: {item.sourceType}
+                                </span>
+                                {item.confidence !== null && (
+                                  <span className="text-xs font-semibold text-[#2D6A4F]">
+                                    Confidence: {item.confidence}%
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="font-display text-lg font-bold text-[#14221B]">
+                                {item.schemeName}
+                              </h3>
+                              <p className="text-sm text-[#4A5D52]">
+                                {item.description ?? "No description provided."}
+                              </p>
+                              <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#5F7066]">
+                                <a
+                                  href={item.sourceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-semibold text-[#14452F] hover:underline"
+                                >
+                                  {item.sourceUrl}
+                                </a>
+                                <span>Run: {item.runId.slice(0, 12)}</span>
+                                {item.discoveredAt && (
+                                  <span>
+                                    Discovered:{" "}
+                                    {new Date(item.discoveredAt).toLocaleString(
+                                      "en-IN",
+                                      { dateStyle: "medium", timeStyle: "short" }
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedDiscoveryId(
+                                  isExpanded ? null : item.id
+                                )
+                              }
+                              className="shrink-0 rounded-xl border border-[#14452F]/20 bg-[#FAF8F3] px-3.5 py-2 text-xs font-semibold text-[#14452F] hover:bg-[#E6EFE9]"
+                            >
+                              {isExpanded ? "Hide Details" : "View Details"}
+                            </button>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="mt-5 grid grid-cols-1 gap-5 border-t border-[#14452F]/10 pt-5 md:grid-cols-2">
+                              <div>
+                                <h4 className="text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
+                                  Benefits
+                                </h4>
+                                <p className="mt-1 text-sm text-[#35493E]">
+                                  {item.benefits ?? "Not specified"}
+                                </p>
+                                <h4 className="mt-4 text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
+                                  Application Deadline
+                                </h4>
+                                <p className="mt-1 text-sm text-[#35493E]">
+                                  {item.applicationDeadline ?? "Not specified"}
+                                </p>
+                              </div>
+                              <div className="space-y-3">
+                                <div>
+                                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
+                                    Eligibility Criteria
+                                  </h4>
+                                  {item.eligibilityCriteria.length > 0 ? (
+                                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-[#35493E]">
+                                      {item.eligibilityCriteria.map((c) => (
+                                        <li key={c}>{c}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="mt-1 text-xs text-[#5F7066]">
+                                      Not specified
+                                    </p>
+                                  )}
+                                </div>
+                                <div>
+                                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
+                                    Required Documents
+                                  </h4>
+                                  {item.requiredDocuments.length > 0 ? (
+                                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-[#35493E]">
+                                      {item.requiredDocuments.map((d) => (
+                                        <li key={d}>{d}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="mt-1 text-xs text-[#5F7066]">
+                                      Not specified
+                                    </p>
+                                  )}
+                                </div>
+                                <div>
+                                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
+                                    Application Process
+                                  </h4>
+                                  {item.applicationProcess.length > 0 ? (
+                                    <ol className="mt-1 list-decimal space-y-1 pl-4 text-xs text-[#35493E]">
+                                      {item.applicationProcess.map((s) => (
+                                        <li key={s}>{s}</li>
+                                      ))}
+                                    </ol>
+                                  ) : (
+                                    <p className="mt-1 text-xs text-[#5F7066]">
+                                      Not specified
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                </div>
+              )}
+            </section>
+          ) : activeTab === "demo-sms" ? (
+            <section className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-5 shadow-xs">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Total Generated Demo Messages
+                  </p>
+                  <p className="mt-2 font-display text-3xl font-bold text-[#14452F]">
+                    {demoSmsList.length}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-5 shadow-xs">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Unique Farmers Notified
+                  </p>
+                  <p className="mt-2 font-display text-3xl font-bold text-[#14221B]">
+                    {uniqueFarmersNotified}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#14221B]">
+                    n8n Demo SMS Log
+                  </h2>
+                  <p className="text-xs text-[#4A5D52]">
+                    Records from <code className="text-xs">demo_notifications</code>{" "}
+                    (simulated only, never delivered).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="demo-sms-run-filter"
+                    className="text-xs font-semibold text-[#3B5246]"
+                  >
+                    Group by Run ID:
+                  </label>
+                  <select
+                    id="demo-sms-run-filter"
+                    value={selectedSmsRun}
+                    onChange={(e) => setSelectedSmsRun(e.target.value)}
+                    className="rounded-xl border border-[#14452F]/20 bg-[#FAF8F3] px-3 py-1.5 text-xs font-medium text-[#14221B]"
+                  >
+                    <option value="All">All Runs ({demoSmsList.length})</option>
+                    {demoSmsRunIds.map((rid, idx) => (
+                      <option key={rid} value={rid}>
+                        {idx === 0 ? `Latest (${rid.slice(0, 8)}...)` : `${rid.slice(0, 12)}...`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {demoSmsList.length === 0 ? (
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-10 text-center text-sm text-[#5F7066]">
+                  No records found in <code>demo_notifications</code> yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {demoSmsList
+                    .filter(
+                      (n) =>
+                        selectedSmsRun === "All" || n.runId === selectedSmsRun
+                    )
+                    .map((item) => {
+                      const isExpanded = expandedSmsId === item.id;
+                      return (
+                        <article
+                          key={item.id}
+                          className="rounded-2xl border border-[#14452F]/12 bg-white p-5 shadow-xs"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                                  DEMO - NOT DELIVERED
+                                </span>
+                                <span className="rounded-full bg-[#E6EFE9] px-2.5 py-0.5 text-[11px] font-semibold text-[#14452F]">
+                                  {item.notificationStatus}
+                                </span>
+                                <span className="text-xs text-[#5F7066]">
+                                  Run: {item.runId.slice(0, 12)}
+                                </span>
+                              </div>
+                              <p className="mt-2 font-display text-base font-bold text-[#14221B]">
+                                {item.farmerName} ({item.mobileNumber}) &rarr;{" "}
+                                <span className="text-[#14452F]">
+                                  {item.schemeName}
+                                </span>
+                              </p>
+                              {item.registeredFarmer && (
+                                <p className="mt-0.5 text-xs text-[#4A5D52]">
+                                  Registered: {item.registeredFarmer.village},{" "}
+                                  {item.registeredFarmer.district} &bull;{" "}
+                                  {item.registeredFarmer.landholdingType}
+                                  {item.registeredFarmer.landArea !== null
+                                    ? ` (${item.registeredFarmer.landArea} acres)`
+                                    : ""}
+                                  {item.registeredFarmer.crops.length > 0
+                                    ? ` • Crops: ${item.registeredFarmer.crops.join(", ")}`
+                                    : ""}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="text-right text-xs text-[#5F7066]">
+                              {item.createdAt
+                                ? new Date(item.createdAt).toLocaleString(
+                                    "en-IN",
+                                    { dateStyle: "medium", timeStyle: "short" }
+                                  )
+                                : "—"}
+                            </div>
+                          </div>
+
+                          <p className="mt-3 text-xs leading-relaxed text-[#35493E]">
+                            {isExpanded
+                              ? item.messageContent
+                              : `${item.messageContent.slice(0, 140)}${
+                                  item.messageContent.length > 140 ? "..." : ""
+                                }`}
+                          </p>
+                          {item.messageContent.length > 140 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedSmsId(isExpanded ? null : item.id)
+                              }
+                              className="mt-1.5 text-xs font-semibold text-[#14452F] hover:underline"
+                            >
+                              {isExpanded ? "Show less" : "Show full message"}
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}
+                </div>
+              )}
+            </section>
+          ) : activeTab === "demo" ? (
+            <section className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-sm">
+                <span className="font-semibold text-amber-950">
+                  DEMO_MODE: {demoModeEnabled ? "ENABLED" : "DISABLED"}
+                </span>
+                <span className="text-xs text-amber-900">
+                  Demo discoveries are kept separate from officially verified
+                  government schemes.
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Demo Schemes
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14452F]">
+                    {demoStats.totalDiscoveredSchemes}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Latest Run
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14221B]">
+                    {demoStats.latestRunSchemes}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Official
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14452F]">
+                    {demoStats.officialSources}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Third-Party
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-amber-800">
+                    {demoStats.thirdPartySources}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Matches
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14221B]">
+                    {demoStats.potentialMatches}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#14452F]/12 bg-white p-4 shadow-xs">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5F7066]">
+                    Demo SMS
+                  </p>
+                  <p className="mt-1.5 font-display text-2xl font-bold text-[#14452F]">
+                    {demoStats.demoSmsGenerated}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#14452F]/12 bg-white p-6 shadow-xs">
+                <h2 className="font-display text-xl font-bold text-[#14221B]">
+                  Recent Demo Discovery Runs
+                </h2>
+                {demoRuns.length === 0 ? (
+                  <p className="mt-4 text-sm text-[#5F7066]">
+                    No demo discovery runs recorded yet.
+                  </p>
+                ) : (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-[#14452F]/10 text-xs uppercase tracking-wider text-[#5F7066]">
+                          <th className="pb-3 pr-4">Started</th>
+                          <th className="pb-3 pr-4">Sources</th>
+                          <th className="pb-3 pr-4">Schemes</th>
+                          <th className="pb-3 pr-4">Matches</th>
+                          <th className="pb-3 pr-4">Demo SMS</th>
+                          <th className="pb-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#14452F]/8">
+                        {demoRuns.map((run) => (
+                          <tr key={run.id}>
+                            <td className="py-3 pr-4 text-xs text-[#35493E]">
+                              {new Date(run.startedAt).toLocaleString("en-IN", {
+                                dateStyle: "medium",
+                                timeStyle: "short",
+                              })}
+                            </td>
+                            <td className="py-3 pr-4">{run.sourcesProcessed}</td>
+                            <td className="py-3 pr-4 font-semibold text-[#14452F]">
+                              {run.schemesDiscovered}
+                            </td>
+                            <td className="py-3 pr-4">{run.matchesCreated}</td>
+                            <td className="py-3 pr-4">{run.notificationsCreated}</td>
+                            <td className="py-3">
+                              <span className="rounded-full bg-[#E6EFE9] px-2.5 py-0.5 text-xs font-semibold capitalize text-[#14452F]">
+                                {run.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          ) : activeTab === "notifications" ? (
             <section className="space-y-6">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="rounded-2xl border border-[#14452F]/12 bg-white p-5 shadow-xs">

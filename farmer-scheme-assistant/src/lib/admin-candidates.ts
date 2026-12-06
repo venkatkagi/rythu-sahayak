@@ -17,6 +17,9 @@ export interface AdminCandidate {
   id: string;
   schemeName: string;
   schemeCodeHint: string | null;
+  changeType: string;
+  previousValue: string | null;
+  newValue: string | null;
   description: string | null;
   governmentLevel: GovernmentLevel | string | null;
   category: string | null;
@@ -139,8 +142,11 @@ export function normalizeCandidateRow(row: DbSchemeUpdateRow): AdminCandidate {
 
   return {
     id: row.id,
-    schemeName: asString(data.schemeName ?? data.name) ?? row.scheme_name,
+    schemeName: asString(data.schemeName ?? data.scheme_name ?? data.name) ?? row.scheme_name,
     schemeCodeHint: asString(data.schemeCode ?? data.scheme_code),
+    changeType: asString(data.changeType ?? data.change_type) ?? "new_scheme",
+    previousValue: asString(data.previousValue ?? data.previous_value),
+    newValue: asString(data.newValue ?? data.new_value),
     description: asString(data.description ?? data.summary ?? data.metaDescription),
     governmentLevel: asString(data.governmentLevel ?? data.government_level),
     category: asString(data.category),
@@ -148,7 +154,11 @@ export function normalizeCandidateRow(row: DbSchemeUpdateRow): AdminCandidate {
     eligibleLandholdingTypes,
     eligibleCrops,
     requiredDocuments,
-    benefits: asString(data.benefits),
+    benefits:
+      asString(data.benefits) ??
+      (Array.isArray(data.benefits)
+        ? asStringArray(data.benefits).join("; ") || null
+        : null),
     applicationProcess,
     applicationDeadline: asString(
       data.applicationDeadline ?? data.application_deadline ?? data.deadline

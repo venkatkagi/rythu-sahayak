@@ -39,6 +39,9 @@ export function CandidateDetailPanel({
             <span className="rounded-full bg-[#E6EFE9] px-3 py-0.5 text-xs font-semibold text-[#14452F]">
               {candidate.category ?? "Category unspecified"}
             </span>
+            <span className="rounded-full bg-[#F4F0E6] px-3 py-0.5 text-xs font-semibold text-[#14452F]">
+              {candidate.changeType.replace(/_/g, " ")}
+            </span>
             <span
               className={`rounded-full px-3 py-0.5 text-xs font-semibold capitalize ${
                 candidate.approvalStatus === "pending"
@@ -116,6 +119,27 @@ export function CandidateDetailPanel({
             {candidate.benefits ?? "No benefits summary extracted."}
           </p>
         </div>
+
+        {(candidate.previousValue || candidate.newValue) && (
+          <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#14452F]/12 bg-[#FAF8F3] p-4 sm:grid-cols-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5F7066]">
+                Previous Value
+              </h3>
+              <p className="mt-1 text-sm text-[#35493E]">
+                {candidate.previousValue ?? "Not applicable / None"}
+              </p>
+            </div>
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#2D6A4F]">
+                New Value
+              </h3>
+              <p className="mt-1 text-sm font-medium text-[#14221B]">
+                {candidate.newValue ?? "Not provided"}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Structured Eligibility & Crops */}

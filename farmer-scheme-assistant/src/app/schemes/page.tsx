@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { DemoDiscoveriesSection } from "@/components/DemoDiscoveriesSection";
 import { Navbar } from "@/components/Navbar";
 import { SchemeCatalogueClient } from "@/components/SchemeCatalogueClient";
 
@@ -35,6 +36,7 @@ export default async function SchemesPage({ searchParams }: SchemesPageProps) {
 
           <div className="mt-10">
             <SchemeCatalogueClient initialSelectedSchemeId={params.scheme} />
+            <DemoDiscoveriesSection />
           </div>
         </div>
       </main>

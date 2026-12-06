@@ -119,12 +119,6 @@ export async function POST(_request: Request, context: RouteContext) {
     }
 
     const data = validated.data;
-    const schemeCode = await generateUniqueSchemeCode(
-      client,
-      data.schemeName,
-      data.schemeCodeHint
-    );
-
     const eligibilityPayload = {
       criteria: data.eligibilityCriteria,
       landholdingTypes: data.eligibleLandholdingTypes,
@@ -132,44 +126,114 @@ export async function POST(_request: Request, context: RouteContext) {
       applicationDeadline: data.applicationDeadline ?? null,
       evidenceExcerpt: data.evidenceExcerpt ?? null,
       sourceCandidateId: row.id,
+      lastChangeType: normalized.changeType,
     };
 
-    const insertResult = await client.query<{
-      id: string;
-      scheme_code: string;
-      name: string;
-    }>(
-      `INSERT INTO schemes (
-        scheme_code,
-        name,
-        description,
-        government_level,
-        category,
-        eligibility,
-        requirements,
-        benefits,
-        application_process,
-        official_url,
-        verification_status,
-        last_verified_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, 'verified', NOW())
-      RETURNING id, scheme_code, name`,
-      [
-        schemeCode,
-        data.schemeName,
-        data.description,
-        data.governmentLevel,
-        data.category,
-        JSON.stringify(eligibilityPayload),
-        data.requiredDocuments,
-        data.benefits,
-        data.applicationProcess.join("\n"),
-        data.officialSourceUrl,
-      ]
-    );
+    let published: { id: string; scheme_code: string; name: string };
+    const isUpdateType = normalized.changeType !== "new_scheme";
 
-    const published = insertResult.rows[0];
+    if (isUpdateType && data.schemeCodeHint) {
+      const existingScheme = await client.query<{
+        id: string;
+        scheme_code: string;
+        name: string;
+      }>(
+        `UPDATE schemes
+         SET description = $2,
+             government_level = $3,
+             category = $4,
+             eligibility = $5::jsonb,
+             requirements = $6,
+             benefits = $7,
+             application_process = $8,
+             official_url = $9,
+             verification_status = 'verified',
+             last_verified_at = NOW(),
+             updated_at = NOW()
+         WHERE scheme_code = $1
+         RETURNING id, scheme_code, name`,
+        [
+          data.schemeCodeHint,
+          data.description,
+          data.governmentLevel,
+          data.category,
+          JSON.stringify(eligibilityPayload),
+          data.requiredDocuments,
+          data.benefits,
+          data.applicationProcess.join("\n"),
+          data.officialSourceUrl,
+        ]
+      );
+
+      if (existingScheme.rows.length > 0) {
+        published = existingScheme.rows[0];
+      } else {
+        const schemeCode = await generateUniqueSchemeCode(
+          client,
+          data.schemeName,
+          data.schemeCodeHint
+        );
+        const insertResult = await client.query<{
+          id: string;
+          scheme_code: string;
+          name: string;
+        }>(
+          `INSERT INTO schemes (
+            scheme_code, name, description, government_level, category,
+            eligibility, requirements, benefits, application_process,
+            official_url, verification_status, last_verified_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, 'verified', NOW())
+          RETURNING id, scheme_code, name`,
+          [
+            schemeCode,
+            data.schemeName,
+            data.description,
+            data.governmentLevel,
+            data.category,
+            JSON.stringify(eligibilityPayload),
+            data.requiredDocuments,
+            data.benefits,
+            data.applicationProcess.join("\n"),
+            data.officialSourceUrl,
+          ]
+        );
+        published = insertResult.rows[0];
+      }
+    } else {
+      const schemeCode = await generateUniqueSchemeCode(
+        client,
+        data.schemeName,
+        data.schemeCodeHint
+      );
+
+      const insertResult = await client.query<{
+        id: string;
+        scheme_code: string;
+        name: string;
+      }>(
+        `INSERT INTO schemes (
+          scheme_code, name, description, government_level, category,
+          eligibility, requirements, benefits, application_process,
+          official_url, verification_status, last_verified_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, 'verified', NOW())
+        RETURNING id, scheme_code, name`,
+        [
+          schemeCode,
+          data.schemeName,
+          data.description,
+          data.governmentLevel,
+          data.category,
+          JSON.stringify(eligibilityPayload),
+          data.requiredDocuments,
+          data.benefits,
+          data.applicationProcess.join("\n"),
+          data.officialSourceUrl,
+        ]
+      );
+      published = insertResult.rows[0];
+    }
     const approvalMeta = {
       publishedSchemeId: published.id,
       publishedSchemeCode: published.scheme_code,
